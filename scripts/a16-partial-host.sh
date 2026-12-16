@@ -7,17 +7,39 @@ mkdir -p "$out" report
 export GIT_AUTHOR_NAME=probe GIT_COMMITTER_NAME=probe GIT_AUTHOR_EMAIL=probe@example.invalid GIT_COMMITTER_EMAIL=probe@example.invalid
 base="$RUNNER_TEMP/a16-base"
 bash scripts/make-next-base.sh "$base"
-for p in "$root"/engine-patches-next/0[456]*.patch "$root"/engine-patches-next/host/0006*.patch; do
+for p in "$root"/engine-patches-next/0[456]*.patch "$root"/engine-patches-next/host/0*.patch; do
   echo "Applying $(basename "$p")"
   (cd "$base"; patch -p1 --batch --forward --no-backup-if-mismatch < "$p") > "$out/apply.log" || { tail -30 "$out/apply.log"; exit 1; }
 done
 cd "$base"
 grep -F 'DMSH_CHAIN "' dm/gfx/nvn/dmsh_chain.h | tee "$root/report/chain.txt"
 grep -q ib_bc3_cpu dm/gfx/gl/hle_gl.m
-for src in dm/gfx/gl/hle_gl.m dm/ios/framework/DmGameMarker.m dm/ios/framework/ShellGlue.m; do
+export LC_ALL=C
+python3 - "$root" <<'PY' | tee "$root/report/providers.txt"
+from pathlib import Path
+import sys,re
+gate=(Path(sys.argv[1])/'crates/hc-ota/src/host/gate.rs').read_text().split('const REQUIRED_COMMON:')[1].split('#[derive')[0]
+names=set(re.findall(r'"(\w+)"',gate))
+pattern=re.compile(r'\b('+'|'.join(names)+r')\s*\([^;{}]*\)\s*\{')
+for d in ('dm/host','dm/ios','dm/gfx'):
+    for p in Path(d).rglob('*'):
+        if p.suffix not in ('.c','.m','.mm','.swift','.cpp') or 'tests' in p.parts: continue
+        src=p.read_text(errors='replace')
+        for name in set(pattern.findall(src)) | (names & set(re.findall(r'@_cdecl\("(\w+)"\)',src))):
+            print(name,p)
+PY
+{ printf '%s\n' dm/gfx/gl/hle_gl.m dm/ios/framework/DmGameMarker.m dm/ios/framework/ShellGlue.m dm/host/hle_audio.c dm/host/hle_fs.c dm/ios/Sources/DmGamepad.m dm/gfx/nvn/nvn_mtl.m
+  awk '$2 ~ /\.(c|m)$/ {print $2}' "$root/report/providers.txt"
+} | sort -u > "$out/src"
+while read -r src; do
+  extra=()
+  case "$src" in *.m) extra=(-fobjc-arc);; *.c) extra=(-std=gnu11);; esac
   echo "Compiling $src"
-  xcrun --sdk iphoneos clang -arch arm64 -miphoneos-version-min=26.0 -fobjc-arc -fblocks -O2 -Idm -Idm/host -Idm/host/tests/memory_profile -Idm/include -Idm/gfx -Idm/ios/Sources -Idm/ios/framework -c "$src" -o "$out/$(basename "$src").o"
-done
+  if ! xcrun --sdk iphoneos clang -arch arm64 -miphoneos-version-min=26.0 "${extra[@]}" -fblocks -Idm/gfx/nvn -Idm/ios -Idm/gfx/tex -O2 -Idm -Idm/host -Idm/host/tests/memory_profile -Idm/include -Idm/gfx -Idm/ios/Sources -Idm/ios/framework -c "$src" -o "$out/$(basename "$src").o" 2>"$out/diagnostics"; then
+    echo "FAILED $src" | tee -a "$root/report/failed.txt"
+    head -30 "$out/diagnostics" | tee -a "$root/report/failed.txt"
+  fi
+done < "$out/src"
 xcrun libtool -static -o "$out/partial.a" "$out"/*.o
 xcrun nm -gUj "$out/partial.a" | sort -u > "$root/report/partial.exports"
 xcrun nm -uj "$out/partial.a" | sort -u | comm -23 - "$root/report/partial.exports" > "$root/report/unresolved.txt"
@@ -35,3 +57,4 @@ print('Missing:',sorted(required-names))
 print('Chain marker matches:', '1c374d88f11f' in read('report/chain.txt'))
 PY
 cat report/coverage.txt >> "$GITHUB_STEP_SUMMARY"
+if test -s report/failed.txt || ! grep -q "^Missing: \[\]$" report/coverage.txt || ! grep -q "matches: True" report/coverage.txt; then echo "::error::Incomplete host; packaging blocked"; exit 1; fi
