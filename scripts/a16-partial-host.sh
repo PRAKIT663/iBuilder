@@ -31,11 +31,21 @@ PY
 { printf '%s\n' dm/gfx/gl/hle_gl.m dm/ios/framework/DmGameMarker.m dm/ios/framework/ShellGlue.m dm/host/hle_audio.c dm/host/hle_fs.c dm/ios/Sources/DmGamepad.m dm/gfx/nvn/nvn_mtl.m
   awk '$2 ~ /\.(c|m)$/ {print $2}' "$root/report/providers.txt"
 } | sort -u > "$out/src"
+# Preserve the stock pre-iOS-27 motion path when using the iOS 26 SDK.
+python3 - <<'PY'
+from pathlib import Path
+p=Path("dm/ios/Sources/DmGamepad.m")
+lines=p.read_text().splitlines(True)
+assert sum('g_motion.deviceMotionBody =' in l for l in lines)==2
+p.write_text(''.join('#if __IPHONE_OS_VERSION_MAX_ALLOWED >= 270000\n'+l+'#endif\n' if 'g_motion.deviceMotionBody =' in l else l for l in lines))
+PY
 while read -r src; do
+  # NVN and Vulkan provide alternative suspend implementations.
+  if [[ "$src" == dm/gfx/vk/hle_vk.m ]]; then continue; fi
   extra=()
   case "$src" in *.m) extra=(-fobjc-arc);; *.c) extra=(-std=gnu11);; esac
   echo "Compiling $src"
-  if ! xcrun --sdk iphoneos clang -arch arm64 -miphoneos-version-min=26.0 "${extra[@]}" -fblocks -Idm/gfx/nvn -Idm/ios -Idm/gfx/tex -O2 -Idm -Idm/host -Idm/host/tests/memory_profile -Idm/include -Idm/gfx -Idm/ios/Sources -Idm/ios/framework -c "$src" -o "$out/$(basename "$src").o" 2>"$out/diagnostics"; then
+  if ! xcrun --sdk iphoneos clang -arch arm64 -miphoneos-version-min=26.0 "${extra[@]}" -fblocks -Idm/gfx/nvn/include -Idm/third_party/vulkan-headers/include -Idm/gfx/nvn -Idm/ios -Idm/gfx/tex -O2 -Idm -Idm/host -Idm/host/tests/memory_profile -Idm/include -Idm/gfx -Idm/ios/Sources -Idm/ios/framework -c "$src" -o "$out/$(basename "$src").o" 2>"$out/diagnostics"; then
     echo "FAILED $src" | tee -a "$root/report/failed.txt"
     head -30 "$out/diagnostics" | tee -a "$root/report/failed.txt"
   fi
