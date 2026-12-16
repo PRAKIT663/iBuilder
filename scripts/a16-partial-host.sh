@@ -43,7 +43,37 @@ cat >> dm/host/tests/memory_profile/game_profile.h <<'HEADER'
 #ifndef DM_GAME_UPSCALER_KEYS
 #define DM_GAME_UPSCALER_KEYS ""
 #endif
+#ifndef DM_GAME_LAUNCH_PARAM
+#define DM_GAME_LAUNCH_PARAM ""
+#endif
+#ifndef DM_GAME_MODULES
+#define DM_GAME_MODULES {"main"}
+#endif
+#ifndef DM_GAME_BUILD_MODULES
+#define DM_GAME_BUILD_MODULES {"", "main"}
+#endif
+#ifndef DM_GAME_NMOD
+#define DM_GAME_NMOD 1
+#endif
+#ifndef DM_GAME_ID
+#define DM_GAME_ID "0000000000000000"
+#endif
+#ifndef DM_GAME_UE_FPS_CVAR
+#define DM_GAME_UE_FPS_CVAR "t.MaxFPS"
+#endif
 HEADER
+# Compile vendored decoder for device, never link macOS/Homebrew libraries.
+third="$base/dm/third_party"
+if ! test -f "$third/libvpx/vpx/vpx_decoder.h"; then third="$root/nx/dm/third_party"; fi
+export VPX="$third/libvpx" VPXOBJ="$out/vpx"
+test -f "$VPX/vpx/vpx_decoder.h"
+mkdir -p "$VPXOBJ"
+find "$VPX" -type f -name '*.c' -print0 | xargs -0 -P 3 -n 1 bash -ec '
+  rel=${1#"$VPX"/}
+  xcrun --sdk iphoneos clang -arch arm64 -miphoneos-version-min=26.0 -O2 -I"$VPX" -I"$VPX/config" -c "$1" -o "$VPXOBJ/${rel//\//_}.o"
+' _
+xcrun libtool -static -o "$out/libvpx.a" "$VPXOBJ"/*.o
+xcrun lipo -verify_arch arm64 "$out/libvpx.a"
 python3 - <<'PY'
 from pathlib import Path
 p=Path('dm/gfx/nvn/nvn_mtl.m')
@@ -104,7 +134,7 @@ while read -r src; do
   case "$src" in *.m) extra=(-fobjc-arc);; *.c) extra=(-std=gnu11);; esac
   if [[ "$src" == dm/host/main.c ]]; then extra+=(-Dmain=dm_main); fi
   echo "Compiling $src"
-  if ! xcrun --sdk iphoneos clang -arch arm64 -miphoneos-version-min=26.0 "${extra[@]}" -fblocks -Idm/gfx/nvn/include -Idm/third_party/vulkan-headers/include -Idm/gfx/nvn -Idm/ios -Idm/gfx/tex -O2 -Idm -Idm/host -Idm/host/tests/memory_profile -Idm/include -Idm/gfx -Idm/ios/Sources -Idm/ios/framework -c "$src" -o "$out/${src//\//_}.o" 2>"$out/diagnostics"; then
+  if ! xcrun --sdk iphoneos clang -arch arm64 -miphoneos-version-min=26.0 "${extra[@]}" -fblocks -I"$VPX" -I"$third/dav1d/include" -I"$third/opus/include" -I"$third/stb_vorbis" -Idm/gfx/nvn/include -Idm/third_party/vulkan-headers/include -Idm/gfx/nvn -Idm/ios -Idm/gfx/tex -O2 -Idm -Idm/host -Idm/host/tests/memory_profile -Idm/include -Idm/gfx -Idm/ios/Sources -Idm/ios/framework -c "$src" -o "$out/${src//\//_}.o" 2>"$out/diagnostics"; then
     echo "FAILED $src" | tee -a "$root/report/failed.txt"
     cat "$out/diagnostics" >> "$root/report/failed.txt"
     grep -E -C 2 '(fatal )?error:' "$out/diagnostics" || tail -40 "$out/diagnostics"
@@ -150,7 +180,7 @@ cat report/coverage.txt >> "$GITHUB_STEP_SUMMARY"
 if test -s report/failed.txt || ! grep -q "^Missing: \[\]$" report/coverage.txt || ! grep -q "matches: True" report/coverage.txt; then echo "::error::Incomplete host; packaging blocked"; exit 1; fi
 
 # Never use dynamic_lookup or ship this fixture. Identify outstanding link dependencies.
-if ! xcrun --sdk iphoneos clang -arch arm64 -miphoneos-version-min=26.0 -dynamiclib -Wl,-undefined,error -Wl,-all_load "$out/partial.a" -framework Foundation -framework UIKit -framework Metal -framework CoreMotion -framework QuartzCore -framework GameController -framework AVFoundation -framework CoreAudio -framework AudioToolbox -framework CoreHaptics -framework Accelerate -framework ImageIO -framework CoreText -framework UniformTypeIdentifiers -framework CoreGraphics -framework MetalFX -lz -lc++ -o "$out/link-check.dylib" 2> report/link.txt; then
+if ! xcrun --sdk iphoneos clang -arch arm64 -miphoneos-version-min=26.0 -dynamiclib -Wl,-undefined,error -Wl,-all_load "$out/partial.a" "$out/libvpx.a" -framework Foundation -framework UIKit -framework Metal -framework CoreMotion -framework QuartzCore -framework GameController -framework AVFoundation -framework CoreAudio -framework AudioToolbox -framework CoreHaptics -framework Accelerate -framework ImageIO -framework CoreText -framework UniformTypeIdentifiers -framework CoreGraphics -framework MetalFX -lz -lc++ -o "$out/link-check.dylib" 2> report/link.txt; then
   grep 'referenced from:' report/link.txt || head -35 report/link.txt
   grep -rnE --include='*.c' --include='*.m' --include='*.h' 'cap_buf_put\(|dm_main\(' "$base/dm" | head -25 || true
   echo "::error::Unresolved host dependencies. No pack generated."
