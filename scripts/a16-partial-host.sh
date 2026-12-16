@@ -15,7 +15,7 @@ cd "$base"
 grep -F 'DMSH_CHAIN "' dm/gfx/nvn/dmsh_chain.h | tee "$root/report/chain.txt"
 grep -q ib_bc3_cpu dm/gfx/gl/hle_gl.m
 export LC_ALL=C
-cp "$root/scripts/a16-host/FrontAdapter.m" dm/ios/framework/
+cp "$root/scripts/a16-host/"*.m dm/ios/framework/
 # hle_nvn.c consumes profile fields absent from the memory-only test header.
 # Only used by this test archive. Not an actual game profile.
 cat >> dm/host/tests/memory_profile/game_profile.h <<'HEADER'
@@ -50,7 +50,7 @@ for d in ('dm/host','dm/ios','dm/gfx'):
         for name in set(pattern.findall(src)) | (names & set(re.findall(r'@_cdecl\("(\w+)"\)',src))):
             print(name,p)
 PY
-{ printf '%s\n' dm/gfx/gl/hle_gl.m dm/ios/framework/DmGameMarker.m dm/ios/framework/FrontAdapter.m dm/ios/framework/ShellGlue.m dm/host/hle_audio.c dm/host/hle_fs.c dm/ios/Sources/DmGamepad.m dm/gfx/nvn/nvn_mtl.m
+{ printf '%s\n' dm/gfx/gl/hle_gl.m dm/ios/framework/DmGameMarker.m dm/ios/framework/FrontAdapter.m dm/ios/framework/BootMenu.m dm/ios/framework/ShellGlue.m dm/host/hle_audio.c dm/host/hle_fs.c dm/ios/Sources/DmGamepad.m dm/gfx/nvn/nvn_mtl.m
   awk '$2 ~ /\.(c|m)$/ {print $2}' "$root/report/providers.txt"
 } | sort -u > "$out/src"
 # Preserve the stock pre-iOS-27 motion path when using the iOS 26 SDK.
@@ -90,3 +90,11 @@ print('Chain marker matches:', '1c374d88f11f' in read('report/chain.txt'))
 PY
 cat report/coverage.txt >> "$GITHUB_STEP_SUMMARY"
 if test -s report/failed.txt || ! grep -q "^Missing: \[\]$" report/coverage.txt || ! grep -q "matches: True" report/coverage.txt; then echo "::error::Incomplete host; packaging blocked"; exit 1; fi
+
+# Never use dynamic_lookup or ship this fixture. Identify outstanding link dependencies.
+if ! xcrun --sdk iphoneos clang -arch arm64 -miphoneos-version-min=26.0 -dynamiclib -Wl,-undefined,error -Wl,-all_load "$out/partial.a" -framework Foundation -framework UIKit -framework Metal -framework CoreMotion -framework QuartzCore -framework GameController -framework AVFoundation -framework CoreAudio -framework AudioToolbox -framework CoreHaptics -framework Accelerate -framework CoreGraphics -framework MetalFX -lz -lc++ -o "$out/link-check.dylib" 2> report/link.txt; then
+  head -35 report/link.txt
+  echo "::error::Unresolved host dependencies. No pack generated."
+  exit 1
+fi
+python3 scripts/inspect-host-022.py "$out/link-check.dylib"
