@@ -95,21 +95,44 @@ lines=p.read_text().splitlines(True)
 assert sum('g_motion.deviceMotionBody =' in l for l in lines)==2
 p.write_text(''.join('#if __IPHONE_OS_VERSION_MAX_ALLOWED >= 270000\n'+l+'#endif\n' if 'g_motion.deviceMotionBody =' in l else l for l in lines))
 PY
+cp "$out/src" "$out/batch"
+for round in 1 2 3; do
 while read -r src; do
   # NVN and Vulkan provide alternative suspend implementations.
   if [[ "$src" == dm/gfx/vk/hle_vk.m ]]; then continue; fi
   extra=()
   case "$src" in *.m) extra=(-fobjc-arc);; *.c) extra=(-std=gnu11);; esac
+  if [[ "$src" == dm/host/main.c ]]; then extra+=(-Dmain=dm_main); fi
   echo "Compiling $src"
-  if ! xcrun --sdk iphoneos clang -arch arm64 -miphoneos-version-min=26.0 "${extra[@]}" -fblocks -Idm/gfx/nvn/include -Idm/third_party/vulkan-headers/include -Idm/gfx/nvn -Idm/ios -Idm/gfx/tex -O2 -Idm -Idm/host -Idm/host/tests/memory_profile -Idm/include -Idm/gfx -Idm/ios/Sources -Idm/ios/framework -c "$src" -o "$out/$(basename "$src").o" 2>"$out/diagnostics"; then
+  if ! xcrun --sdk iphoneos clang -arch arm64 -miphoneos-version-min=26.0 "${extra[@]}" -fblocks -Idm/gfx/nvn/include -Idm/third_party/vulkan-headers/include -Idm/gfx/nvn -Idm/ios -Idm/gfx/tex -O2 -Idm -Idm/host -Idm/host/tests/memory_profile -Idm/include -Idm/gfx -Idm/ios/Sources -Idm/ios/framework -c "$src" -o "$out/${src//\//_}.o" 2>"$out/diagnostics"; then
     echo "FAILED $src" | tee -a "$root/report/failed.txt"
     cat "$out/diagnostics" >> "$root/report/failed.txt"
     grep -E -C 2 '(fatal )?error:' "$out/diagnostics" || tail -40 "$out/diagnostics"
   fi
-done < "$out/src"
+done < "$out/batch"
 xcrun libtool -static -o "$out/partial.a" "$out"/*.o
 xcrun nm -gUj "$out/partial.a" | sort -u > "$root/report/partial.exports"
 xcrun nm -uj "$out/partial.a" | sort -u | comm -23 - "$root/report/partial.exports" > "$root/report/unresolved.txt"
+  if [[ "$round" == 3 ]]; then break; fi
+  python3 - "$out" "$root/report/unresolved.txt" <<'PY' > "$out/batch"
+import sys,re,pathlib,collections
+P=pathlib.Path
+seen=set((P(sys.argv[1])/'src').read_text().splitlines())
+wanted={n[1:] for n in P(sys.argv[2]).read_text().splitlines() if n.startswith('_')}
+providers=collections.defaultdict(set)
+rx=re.compile(r'(?m)^[ \t]*(?!static\b|if\b|while\b|return\b)[\w* \t]+?[ \t*](\w+)\s*\([^;{}]*\)\s*\{')
+for folder in ['dm/host','dm/gfx','dm/ios/Sources','dm/ios/framework']:
+    for p in P(folder).rglob('*'):
+        if p.suffix not in ('.c','.m') or set(p.parts)&{'tools','tests','vk','test','macos','windows','linux'} or p.name in ('main.m','main.c'): continue
+        for name in wanted.intersection(rx.findall(p.read_text(errors='replace'))):
+            providers[name].add(str(p))
+batch={next(iter(v)) for v in providers.values() if len(v)==1}
+if 'dm_main' in wanted: batch.add('dm/host/main.c')
+for src in sorted(batch-seen): print(src)
+PY
+  test -s "$out/batch" || break
+  cat "$out/batch" | tee -a "$out/src"
+done
 cd "$root"
 python3 - <<'PY' | tee report/coverage.txt
 import pathlib,re
