@@ -69,7 +69,8 @@ while read -r src; do
   echo "Compiling $src"
   if ! xcrun --sdk iphoneos clang -arch arm64 -miphoneos-version-min=26.0 "${extra[@]}" -fblocks -Idm/gfx/nvn/include -Idm/third_party/vulkan-headers/include -Idm/gfx/nvn -Idm/ios -Idm/gfx/tex -O2 -Idm -Idm/host -Idm/host/tests/memory_profile -Idm/include -Idm/gfx -Idm/ios/Sources -Idm/ios/framework -c "$src" -o "$out/$(basename "$src").o" 2>"$out/diagnostics"; then
     echo "FAILED $src" | tee -a "$root/report/failed.txt"
-    head -30 "$out/diagnostics" | tee -a "$root/report/failed.txt"
+    cat "$out/diagnostics" >> "$root/report/failed.txt"
+    grep -E -C 2 '(fatal )?error:' "$out/diagnostics" || tail -40 "$out/diagnostics"
   fi
 done < "$out/src"
 xcrun libtool -static -o "$out/partial.a" "$out"/*.o
