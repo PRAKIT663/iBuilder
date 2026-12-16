@@ -37,11 +37,35 @@ cat >> dm/host/tests/memory_profile/game_profile.h <<'HEADER'
 #ifndef DM_GAME_FPS_MAX
 #define DM_GAME_FPS_MAX 30
 #endif
+#ifndef DM_GAME_UPSCALER_N
+#define DM_GAME_UPSCALER_N 0
+#endif
+#ifndef DM_GAME_UPSCALER_KEYS
+#define DM_GAME_UPSCALER_KEYS ""
+#endif
 HEADER
 python3 - <<'PY'
 from pathlib import Path
 p=Path('dm/gfx/nvn/nvn_mtl.m')
 s=p.read_text()
+# SDK 26 lacks the optional iOS 27 MetalFX declarations. Retain real
+# selector dispatch and the engine's existing availability checks.
+import re
+offsets=[prefix+axis for prefix in ('colorContentOffset','depthContentOffset','motionContentOffset','reactiveMaskContentOffset','outputOffset') for axis in 'XY']
+decl=['#import <Metal/Metal.h>', '@protocol IBFXOptional27 <NSObject>', '@property(readonly) MTLTextureUsage reactiveMaskTextureUsage;']
+for key in ['outputResolutionMotionVectorsEnabled']+offsets:
+    obj='d' if key.startswith('output') and key.endswith('Enabled') else 'sc'
+    typ='BOOL' if obj=='d' else 'NSUInteger'
+    setter='set'+key[0].upper()+key[1:]+':'
+    decl.append('- (void)'+setter+'('+typ+')value;')
+    def guarded(m):
+        return ('{ if ([(id)'+obj+' respondsToSelector:@selector('+setter+')]) [(id<IBFXOptional27>)'+obj+' '+setter+m.group(1)+']; }')
+    s,n=re.subn(r'\b'+obj+r'\.'+key+r'\s*=\s*([^;]+);',guarded,s)
+    assert n==(2 if obj=='d' else 1), (key,n)
+assert s.count('sc.reactiveMaskTextureUsage')==2
+s=re.sub(r'\b(mask_usage|u) = sc\.reactiveMaskTextureUsage;',r'{ if ([(id)sc respondsToSelector:@selector(reactiveMaskTextureUsage)]) \1 = [(id<IBFXOptional27>)sc reactiveMaskTextureUsage]; }',s)
+assert 'sc.reactiveMaskTextureUsage' not in s
+s='\n'.join(decl+['@end',s])
 prop='maximumConcurrentCompilationTaskCount'
 assert s.count('g_dev.'+prop)==3
 # Existing calls all check respondsToSelector: before sending this message.
