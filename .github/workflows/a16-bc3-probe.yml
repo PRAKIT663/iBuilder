@@ -6,7 +6,7 @@ on:
       - '.github/workflows/a16-bc3-probe.yml'
       - 'engine-patches-next/0601-gl-bc3-a16.patch'
       - 'scripts/check-bc3.py'
-      - 'scripts/a16-probe.sh'
+      - 'scripts/a16-partial-host.sh'
   workflow_dispatch:
 permissions:
   contents: read
@@ -51,6 +51,8 @@ jobs:
           pip install --only-binary=:all: Pillow
           git -C nx restore dm/gfx/gl/hle_gl.m
           python scripts/check-bc3.py nx
+      - name: Build integrated partial host archive and inspect ABI
+        run: bash scripts/a16-partial-host.sh
       - uses: actions/upload-artifact@v4
         if: always()
         with:
