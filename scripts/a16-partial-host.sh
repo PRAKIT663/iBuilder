@@ -15,6 +15,28 @@ cd "$base"
 grep -F 'DMSH_CHAIN "' dm/gfx/nvn/dmsh_chain.h | tee "$root/report/chain.txt"
 grep -q ib_bc3_cpu dm/gfx/gl/hle_gl.m
 export LC_ALL=C
+cp "$root/scripts/a16-host/FrontAdapter.m" dm/ios/framework/
+# hle_nvn.c consumes profile fields absent from the memory-only test header.
+# Only used by this test archive. Not an actual game profile.
+cat >> dm/host/tests/memory_profile/game_profile.h <<'HEADER'
+
+#ifndef DM_GAME_TEX_COPY_STAGING_PC
+#define DM_GAME_TEX_COPY_STAGING_PC 0
+#define DM_GAME_TEX_COPY_STAGING_BUILD ""
+#endif
+#ifndef DM_GAME_FPS_MAX
+#define DM_GAME_FPS_MAX 30
+#endif
+HEADER
+python3 - <<'PY'
+from pathlib import Path
+p=Path('dm/gfx/nvn/nvn_mtl.m')
+s=p.read_text()
+prop='maximumConcurrentCompilationTaskCount'
+assert s.count('g_dev.'+prop)==3
+# Existing calls all check respondsToSelector: before sending this message.
+p.write_text('#import <Foundation/Foundation.h>\n@protocol IBMetalConcurrency <NSObject>\n@property(readonly) NSUInteger '+prop+';\n@end\n'+s.replace('g_dev.'+prop,'((id<IBMetalConcurrency>)g_dev).'+prop))
+PY
 python3 - "$root" <<'PY' | tee "$root/report/providers.txt"
 from pathlib import Path
 import sys,re
@@ -28,7 +50,7 @@ for d in ('dm/host','dm/ios','dm/gfx'):
         for name in set(pattern.findall(src)) | (names & set(re.findall(r'@_cdecl\("(\w+)"\)',src))):
             print(name,p)
 PY
-{ printf '%s\n' dm/gfx/gl/hle_gl.m dm/ios/framework/DmGameMarker.m dm/ios/framework/ShellGlue.m dm/host/hle_audio.c dm/host/hle_fs.c dm/ios/Sources/DmGamepad.m dm/gfx/nvn/nvn_mtl.m
+{ printf '%s\n' dm/gfx/gl/hle_gl.m dm/ios/framework/DmGameMarker.m dm/ios/framework/FrontAdapter.m dm/ios/framework/ShellGlue.m dm/host/hle_audio.c dm/host/hle_fs.c dm/ios/Sources/DmGamepad.m dm/gfx/nvn/nvn_mtl.m
   awk '$2 ~ /\.(c|m)$/ {print $2}' "$root/report/providers.txt"
 } | sort -u > "$out/src"
 # Preserve the stock pre-iOS-27 motion path when using the iOS 26 SDK.
