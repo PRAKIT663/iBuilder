@@ -127,8 +127,9 @@ cat report/coverage.txt >> "$GITHUB_STEP_SUMMARY"
 if test -s report/failed.txt || ! grep -q "^Missing: \[\]$" report/coverage.txt || ! grep -q "matches: True" report/coverage.txt; then echo "::error::Incomplete host; packaging blocked"; exit 1; fi
 
 # Never use dynamic_lookup or ship this fixture. Identify outstanding link dependencies.
-if ! xcrun --sdk iphoneos clang -arch arm64 -miphoneos-version-min=26.0 -dynamiclib -Wl,-undefined,error -Wl,-all_load "$out/partial.a" -framework Foundation -framework UIKit -framework Metal -framework CoreMotion -framework QuartzCore -framework GameController -framework AVFoundation -framework CoreAudio -framework AudioToolbox -framework CoreHaptics -framework Accelerate -framework CoreGraphics -framework MetalFX -lz -lc++ -o "$out/link-check.dylib" 2> report/link.txt; then
-  head -35 report/link.txt
+if ! xcrun --sdk iphoneos clang -arch arm64 -miphoneos-version-min=26.0 -dynamiclib -Wl,-undefined,error -Wl,-all_load "$out/partial.a" -framework Foundation -framework UIKit -framework Metal -framework CoreMotion -framework QuartzCore -framework GameController -framework AVFoundation -framework CoreAudio -framework AudioToolbox -framework CoreHaptics -framework Accelerate -framework ImageIO -framework CoreText -framework UniformTypeIdentifiers -framework CoreGraphics -framework MetalFX -lz -lc++ -o "$out/link-check.dylib" 2> report/link.txt; then
+  grep 'referenced from:' report/link.txt || head -35 report/link.txt
+  grep -rnE --include='*.c' --include='*.m' --include='*.h' 'cap_buf_put\(|dm_main\(' "$base/dm" | head -25 || true
   echo "::error::Unresolved host dependencies. No pack generated."
   exit 1
 fi
