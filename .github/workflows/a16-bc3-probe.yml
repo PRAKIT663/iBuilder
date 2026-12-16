@@ -33,7 +33,7 @@ jobs:
           xcodebuild -version
           mkdir -p report
           compile() {
-            xcrun --sdk iphoneos clang -arch arm64 -miphoneos-version-min=16.0 -fobjc-arc -fblocks -O2 -Inx/dm -Inx/dm/host -Inx/dm/include -Inx/dm/gfx -c nx/dm/gfx/gl/hle_gl.m -o "$RUNNER_TEMP/$1.o"
+            xcrun --sdk iphoneos clang -arch arm64 -miphoneos-version-min=16.0 -fobjc-arc -fblocks -O2 -Inx/dm -Inx/dm/host -Inx/dm/host/tests/memory_profile -Inx/dm/include -Inx/dm/gfx -c nx/dm/gfx/gl/hle_gl.m -o "$RUNNER_TEMP/$1.o"
             file "$RUNNER_TEMP/$1.o" | tee -a report/objects.txt
             xcrun nm -gUj "$RUNNER_TEMP/$1.o" | sort > "report/$1.exports"
           }
@@ -42,7 +42,7 @@ jobs:
           compile patched
           diff -u report/{original,patched}.exports
           git -C nx apply -R "$PWD/engine-patches-next/0601-gl-bc3-a16.patch"
-          echo 'GL arm64 objects compiled; exported names match. Not a linked engine or device test.' >> "$GITHUB_STEP_SUMMARY"
+          echo 'With upstream memory_profile test fixture only, GL arm64 objects compiled; exported names match. Not a linked engine or device test.' >> "$GITHUB_STEP_SUMMARY"
       - name: CPU regression
         if: success() || failure()
         run: |
