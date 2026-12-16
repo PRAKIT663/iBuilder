@@ -12,7 +12,7 @@ permissions:
   contents: read
 jobs:
   compile:
-    runs-on: macos-15
+    runs-on: macos-26
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
@@ -33,7 +33,7 @@ jobs:
           xcodebuild -version
           mkdir -p report
           compile() {
-            xcrun --sdk iphoneos clang -arch arm64 -miphoneos-version-min=16.0 -fobjc-arc -fblocks -O2 -Inx/dm -Inx/dm/host -Inx/dm/host/tests/memory_profile -Inx/dm/include -Inx/dm/gfx -c nx/dm/gfx/gl/hle_gl.m -o "$RUNNER_TEMP/$1.o"
+            xcrun --sdk iphoneos clang -arch arm64 -miphoneos-version-min=26.0 -fobjc-arc -fblocks -O2 -Inx/dm -Inx/dm/host -Inx/dm/host/tests/memory_profile -Inx/dm/include -Inx/dm/gfx -c nx/dm/gfx/gl/hle_gl.m -o "$RUNNER_TEMP/$1.o"
             file "$RUNNER_TEMP/$1.o" | tee -a report/objects.txt
             xcrun nm -gUj "$RUNNER_TEMP/$1.o" | sort > "report/$1.exports"
           }
