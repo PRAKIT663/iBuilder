@@ -1,0 +1,59 @@
+name: A16 BC3 iOS compile probe
+on:
+  push:
+    branches: ['experiment/ibuilder-022-a16-bc3']
+    paths:
+      - '.github/workflows/a16-bc3-probe.yml'
+      - 'engine-patches-next/0601-gl-bc3-a16.patch'
+      - 'scripts/check-bc3.py'
+      - 'scripts/a16-probe.sh'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  compile:
+    runs-on: macos-15
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: seedds/nxnative
+          ref: 12809b7d0fa15027d4243ce8fa81b5f035e37096
+          path: nx
+          persist-credentials: false
+          sparse-checkout: |
+            dm
+      - name: Compile original and patched GL for iOS arm64
+        shell: bash
+        run: |
+          set -euo pipefail
+          xcodebuild -version
+          mkdir -p report
+          compile() {
+            xcrun --sdk iphoneos clang -arch arm64 -miphoneos-version-min=16.0 -fobjc-arc -fblocks -O2 -Inx/dm -Inx/dm/host -Inx/dm/include -Inx/dm/gfx -c nx/dm/gfx/gl/hle_gl.m -o "$RUNNER_TEMP/$1.o"
+            file "$RUNNER_TEMP/$1.o" | tee -a report/objects.txt
+            xcrun nm -gUj "$RUNNER_TEMP/$1.o" | sort > "report/$1.exports"
+          }
+          compile original
+          git -C nx apply "$PWD/engine-patches-next/0601-gl-bc3-a16.patch"
+          compile patched
+          diff -u report/{original,patched}.exports
+          git -C nx apply -R "$PWD/engine-patches-next/0601-gl-bc3-a16.patch"
+          echo 'GL arm64 objects compiled; exported names match. Not a linked engine or device test.' >> "$GITHUB_STEP_SUMMARY"
+      - name: CPU regression
+        if: success() || failure()
+        run: |
+          python3 -m venv "$RUNNER_TEMP/venv"
+          source "$RUNNER_TEMP/venv/bin/activate"
+          pip install --only-binary=:all: Pillow
+          git -C nx restore dm/gfx/gl/hle_gl.m
+          python scripts/check-bc3.py nx
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: a16-compile-report
+          path: report/
+          retention-days: 5
