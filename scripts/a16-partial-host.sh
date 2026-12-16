@@ -61,7 +61,17 @@ cat >> dm/host/tests/memory_profile/game_profile.h <<'HEADER'
 #ifndef DM_GAME_UE_FPS_CVAR
 #define DM_GAME_UE_FPS_CVAR "t.MaxFPS"
 #endif
+#ifdef IB_PROBE_VALIDATE_PROFILE
+static const char *const ib_modules[] = DM_GAME_MODULES;
+static const struct {const char *build, *mods;} ib_rows[] = { DM_GAME_BUILD_MODULES };
+_Static_assert(sizeof(ib_modules)/sizeof(ib_modules[0]) == DM_GAME_NMOD, "module count mismatch");
+_Static_assert(sizeof(DM_GAME_ID)==17, "fixture ID length mismatch");
+static const char *const ib_params[] = {DM_GAME_LAUNCH_PARAM, DM_GAME_UE_FPS_CVAR};
+#endif
 HEADER
+# Validate the memory fixture separately before building the decoder.
+xcrun --sdk iphoneos clang -arch arm64 -miphoneos-version-min=26.0 -std=gnu11 -x c -fsyntax-only -DIB_PROBE_VALIDATE_PROFILE -Idm -Idm/host -Idm/include -include stdint.h -include stddef.h -include stdbool.h dm/host/tests/memory_profile/game_profile.h
+echo "Test profile syntax and module count verified"
 # Compile vendored decoder for device, never link macOS/Homebrew libraries.
 third="$base/dm/third_party"
 if ! test -f "$third/libvpx/vpx/vpx_decoder.h"; then third="$root/nx/dm/third_party"; fi
@@ -73,7 +83,8 @@ find "$VPX" -type f -name '*.c' -print0 | xargs -0 -P 3 -n 1 bash -ec '
   xcrun --sdk iphoneos clang -arch arm64 -miphoneos-version-min=26.0 -O2 -I"$VPX" -I"$VPX/config" -c "$1" -o "$VPXOBJ/${rel//\//_}.o"
 ' _
 xcrun libtool -static -o "$out/libvpx.a" "$VPXOBJ"/*.o
-xcrun lipo -verify_arch arm64 "$out/libvpx.a"
+xcrun lipo "$out/libvpx.a" -verify_arch arm64
+xcrun lipo -info "$out/libvpx.a"
 python3 - <<'PY'
 from pathlib import Path
 p=Path('dm/gfx/nvn/nvn_mtl.m')
