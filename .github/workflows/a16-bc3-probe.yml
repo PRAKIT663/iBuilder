@@ -12,9 +12,26 @@ permissions:
   contents: read
 jobs:
   compile:
-    runs-on: macos-26
+    runs-on: macos-15
     timeout-minutes: 15
     steps:
+      - name: Select Xcode 26 and verify iPhoneOS SDK
+        shell: bash
+        run: |
+          set -euo pipefail
+          for app in /Applications/Xcode_26*.app; do
+            test -d "$app/Contents/Developer" || continue
+            export DEVELOPER_DIR="$app/Contents/Developer"
+            sdk=$(xcrun --sdk iphoneos --show-sdk-version) || continue
+            if [[ "$sdk" == 26.* ]]; then
+              echo "DEVELOPER_DIR=$DEVELOPER_DIR" >> "$GITHUB_ENV"
+              xcodebuild -version
+              echo "iPhoneOS SDK $sdk"
+              exit 0
+            fi
+          done
+          echo "::error::No iOS 26 SDK found"
+          exit 1
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
