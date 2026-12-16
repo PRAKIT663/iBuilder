@@ -6,7 +6,17 @@ out="$RUNNER_TEMP/a16-partial"
 mkdir -p "$out" report
 export GIT_AUTHOR_NAME=probe GIT_COMMITTER_NAME=probe GIT_AUTHOR_EMAIL=probe@example.invalid GIT_COMMITTER_EMAIL=probe@example.invalid
 base="$RUNNER_TEMP/a16-base"
-bash scripts/make-next-base.sh "$base"
+for attempt in 1 2 3; do
+  log="$out/sync-$attempt.log"
+  base="$RUNNER_TEMP/a16-base-$attempt"
+  if ENGINE_SYNC_DIR="$out/sync-$attempt" bash scripts/make-next-base.sh "$base" 2>&1 | tee "$log"; then
+    break
+  fi
+  if [[ "$attempt" == 3 ]] || ! grep -Eqi 'invalid index-pack output|early EOF|connection reset|timed out|HTTP 5[0-9]{2}|RPC failed' "$log"; then
+    exit 1
+  fi
+  sleep "$((attempt * 10))"
+done
 for p in "$root"/engine-patches-next/0[456]*.patch "$root"/engine-patches-next/host/0*.patch; do
   echo "Applying $(basename "$p")"
   (cd "$base"; patch -p1 --batch --forward --no-backup-if-mismatch < "$p") > "$out/apply.log" || { tail -30 "$out/apply.log"; exit 1; }
