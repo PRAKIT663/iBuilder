@@ -1,0 +1,85 @@
+--- a/dm/gfx/gl/hle_gl.m
++++ b/dm/gfx/gl/hle_gl.m
+@@ -1053,6 +1053,9 @@
+ }
+ static void tex_write(tex_t *t, int face, int lv, uint32_t x, uint32_t y, uint32_t z, uint32_t w, uint32_t h, const void *data, size_t pitch);
+ // Make the Metal texture from the levels given so far: as many levels as are given in a row from level 0 (and fit the size), or as glTexStorage said. rt: made for a framebuffer attachment
++static int ib_bc3_cpu(int fmt) {
++    return (fmt == F_BC3 || fmt == F_BC3_SRGB) && !g_dev.supportsBCTextureCompression;
++}
+ static int tex_make(tex_t *t, int rt) {
+     if (t->made) return t->tex != nil;
+     if (t->fmt < 0 || !t->w || !t->h) return 0;
+@@ -1065,7 +1068,9 @@
+     @autoreleasepool {
+         MTLTextureDescriptor *td = [MTLTextureDescriptor new];
+         td.textureType = faces == 6 ? MTLTextureTypeCube : vol ? MTLTextureType3D : arr ? MTLTextureType2DArray : MTLTextureType2D;
+-        td.pixelFormat = m->pf; td.width = t->w; td.height = faces == 6 ? t->w : t->h;
++        td.pixelFormat = ib_bc3_cpu(t->fmt)
++            ? (t->fmt == F_BC3_SRGB ? MTLPixelFormatRGBA8Unorm_sRGB : MTLPixelFormatRGBA8Unorm)
++            : m->pf; td.width = t->w; td.height = faces == 6 ? t->w : t->h;
+         if (vol) td.depth = umax(1, t->d); else if (arr) td.arrayLength = umax(1, t->d);
+         td.mipmapLevelCount = lv;
+         MTLTextureSwizzleChannels sw = tex_swz(t);
+@@ -1106,9 +1111,8 @@
+ // Write one level's (or a part's) bytes into a made texture, in command order: a CPU write when no command buffer that may still read it is pending,
+ // else a blit from transient memory (in this frame's command buffer, after ending its render pass, when this frame used it; in a command buffer of its own otherwise).
+ // face: the cube face or array layer; z: the slice of a 3D texture
+-static void tex_write(tex_t *t, int face, int lv, uint32_t x, uint32_t y, uint32_t z, uint32_t w, uint32_t h, const void *data, size_t pitch) {
++static void ib_write_rows(tex_t *t, int face, int lv, uint32_t x, uint32_t y, uint32_t z, uint32_t w, uint32_t h, const void *data, size_t pitch, size_t rows) {
+     g_n_up++;
+-    size_t rows = fmt_rows(t->fmt, h);
+     if (t->use <= atomic_load(&g_done) && t->tex.storageMode == MTLStorageModeShared) {
+         [t->tex replaceRegion:MTLRegionMake3D(x, y, z, w, h, 1) mipmapLevel:lv slice:face withBytes:data bytesPerRow:pitch bytesPerImage:t->target == GL_TEXTURE_3D ? pitch * rows : 0];
+         return;
+@@ -1124,6 +1128,50 @@
+     [b endEncoding]; g_n_blit++;
+     if (cb != g_cb) { dm_gfx_enter(); cb_commit_one(cb); dm_gfx_leave(); }   // no GPU work goes out while the app is in the background (dm_gfx_suspend)
+ }
++static void ib_bc3_pixels(const uint8_t *src, size_t pitch, uint32_t w, uint32_t h, uint8_t *dst) {
++    for (uint32_t y = 0; y < h; y += 4) for (uint32_t x = 0; x < w; x += 4) {
++        const uint8_t *b = src + (y / 4) * pitch + (x / 4) * 16;
++        unsigned alpha[8] = {b[0], b[1], 0, 0, 0, 0, 0, 255};
++        unsigned n = b[0] > b[1] ? 7 : 5;
++        for (unsigned i = 1; i < n; ++i) alpha[i+1] = ((n-i)*b[0]+i*b[1])/n;
++        uint64_t mask = 0;
++        for (int i = 7; i >= 2; --i) mask = (mask << 8) | b[i];
++        unsigned rgb[4][3];
++        for (unsigned i = 0; i < 2; ++i) {
++            unsigned v = b[8+i*2] | (b[9+i*2] << 8);
++            unsigned r = v >> 11, g = (v >> 5) & 63, blue = v & 31;
++            rgb[i][0] = (r << 3) | (r >> 2);
++            rgb[i][1] = (g << 2) | (g >> 4);
++            rgb[i][2] = (blue << 3) | (blue >> 2);
++        }
++        for (unsigned ch = 0; ch < 3; ++ch) {
++            rgb[2][ch] = (2*rgb[0][ch]+rgb[1][ch])/3;
++            rgb[3][ch] = (rgb[0][ch]+2*rgb[1][ch])/3;
++        }
++        for (unsigned v = 0; v < 4 && y+v < h; ++v)
++            for (unsigned u = 0; u < 4 && x+u < w; ++u) {
++                unsigned idx = (b[12+v] >> (2*u)) & 3;
++                uint8_t *p = dst + 4*((size_t)(y+v)*w + x+u);
++                for (unsigned ch = 0; ch < 3; ++ch) p[ch] = (uint8_t)rgb[idx][ch];
++                p[3] = (uint8_t)alpha[(mask >> (3*(4*v+u))) & 7];
++            }
++    }
++}
++static void tex_write(tex_t *t, int face, int lv, uint32_t x, uint32_t y, uint32_t z, uint32_t w, uint32_t h, const void *data, size_t pitch) {
++    if (!ib_bc3_cpu(t->fmt)) {
++        ib_write_rows(t, face, lv, x, y, z, w, h, data, pitch, fmt_rows(t->fmt, h));
++        return;
++    }
++    if (!data || !w || !h || w > 16384 || h > 16384 || pitch < ((w+3)/4)*16u) {
++        GLOG("Invalid BC3 upload"); return;
++    }
++    size_t row = (size_t)w * 4;
++    uint8_t *pixels = malloc(row*h);
++    if (!pixels) { GLOG("BC3 staging allocation failed"); return; }
++    ib_bc3_pixels(data, pitch, w, h, pixels);
++    ib_write_rows(t, face, lv, x, y, z, w, h, pixels, row, h);
++    free(pixels);
++}
+ static int tex_image_cube_face(GLenum target) { return target >= GL_TEXTURE_CUBE_MAP_POSITIVE_X && target <= GL_TEXTURE_CUBE_MAP_NEGATIVE_Z; }
+ static tex_t *tex_image_bound(GLenum target) {
+     return target == GL_TEXTURE_2D || target == GL_TEXTURE_2D_ARRAY || tex_image_cube_face(target) ? bound_tex(target) : NULL;
