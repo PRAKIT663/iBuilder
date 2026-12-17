@@ -286,3 +286,6 @@ if ! grep -Fxq 'Requested exports: 48 / 48' report/host-check.txt; then
   echo "::error::Incomplete 0.2.2 export contract"
   exit 1
 fi
+
+# Exercise loader layout and signed pack compatibility without publishing a test host.
+bash scripts/a16-device-roundtrip.sh
