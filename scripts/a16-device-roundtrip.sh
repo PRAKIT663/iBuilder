@@ -49,7 +49,7 @@ check_layout() {   # <dylib> <kind>
 cargo build --locked -p ibuilder-macho --bin ibuilder-fix-tlv -p hc-ota --bin hc-ota-host --target-dir "$tmp/tools"
 bin="$tmp/tools/debug"
 link_device(){
-  xcrun --sdk iphoneos clang -arch arm64 -miphoneos-version-min=26.0 -dynamiclib -Wl,-undefined,error -Wl,-all_load "$out/partial.a" "$out/libvpx.a" "$out/libdav1d.a" -framework Foundation -framework UIKit -framework Metal -framework CoreMotion -framework QuartzCore -framework GameController -framework AVFoundation -framework CoreAudio -framework AudioToolbox -framework CoreHaptics -framework Accelerate -framework ImageIO -framework CoreText -framework UniformTypeIdentifiers -framework CoreGraphics -framework MetalFX -framework CoreBluetooth -framework CoreMedia -framework CoreVideo -framework VideoToolbox -framework Photos -framework UserNotifications -framework WebKit -framework Network -lz -lc++ -Wl,-install_name,@rpath/host-prebuilt.dylib -Wl,-no_fixup_chains "$@"
+  xcrun --sdk iphoneos clang -arch arm64 -miphoneos-version-min=26.0 -dynamiclib -Wl,-undefined,error -Wl,-all_load "$out/partial.a" "$out/libvpx.a" "$out/libdav1d.a" -framework Foundation -framework UIKit -framework Metal -framework CoreMotion -framework QuartzCore -framework GameController -framework AVFoundation -framework CoreAudio -framework AudioToolbox -framework CoreHaptics -framework Accelerate -framework ImageIO -framework CoreText -framework UniformTypeIdentifiers -framework CoreGraphics -framework MetalFX -framework CoreBluetooth -framework CoreMedia -framework CoreVideo -framework VideoToolbox -framework Photos -framework UserNotifications -framework WebKit -framework Network -lz -lc++ -Wl,-install_name,@rpath/host-prebuilt.dylib -Wl,-fixup_chains -Wl,-headerpad,0x4000 "$@"
 }
 host="$tmp/device.dylib"
 link_device -o "$tmp/natural.dylib"
@@ -58,13 +58,43 @@ link_device -Wl,-segaddr,__DATA_CONST,0x7ffc0000,-segaddr,__DATA,0x80000000 -o "
 check_layout "$host" ios
 codesign --force --sign - --timestamp=none "$host"
 codesign --verify --strict "$host"
+# Stage 4 expands starts_in_image for the game segments. Check the signed host.
+python3 - "$host" <<'PY' | tee report/chained-fixups.txt
+import struct, sys
+from pathlib import Path
+b=Path(sys.argv[1]).read_bytes()
+u=lambda i: struct.unpack_from('<I',b,i)[0]
+def require(ok,msg):
+    if not ok: raise SystemExit('Stage 4 preflight: '+msg)
+require(u(0)==0xfeedfacf,'not thin Mach-O 64')
+pos=32
+end=pos+u(20)
+fix=[]
+segments=0
+for _ in range(u(16)):
+    cmd,size=u(pos),u(pos+4)
+    require(size>=8 and pos+size<=end<=len(b),'invalid load command')
+    segments+=int(cmd==0x19)
+    if cmd==0x80000034:
+        require(size>=16,'truncated fixups command')
+        fix.append((u(pos+8),u(pos+12)))
+    pos+=size
+require(pos==end and len(fix)==1,'expected one LC_DYLD_CHAINED_FIXUPS')
+offset,size=fix[0]
+require(offset>=end and size>=32 and offset+size<=len(b),'invalid fixups range')
+start=u(offset+4)
+require(28<=start<=size-4,'invalid starts offset')
+count=u(offset+start)
+require(0<count<=segments and start+4+4*count<=size,'invalid starts table')
+print('LC_DYLD_CHAINED_FIXUPS:',size,'bytes;',count,'segment slots')
+PY
 python3 scripts/inspect-host-022.py "$host" | tee report/segmented.txt
 grep -Fxq 'Requested exports: 48 / 48' report/segmented.txt
 tool="$bin/hc-ota-host"
 "$tool" inspect --host "$host" --platform ios
 pack="$tmp/Storm4-EU-A16-022.ibhost"
 IB_TEST_SEED="$(openssl rand -hex 32)" "$tool" pack --host "$host" --key-env IB_TEST_SEED \
- --version 1 --title "Storm 4 EU only - A16 experimental" --engine-base "iBuilder next" \
+ --version 2 --title "Storm 4 EU only - A16 experimental" --engine-base "iBuilder next" \
  --engine-series "A16 stock controls" --engine-label "0601" --out "$pack" \
  --min-build 202612120149 --max-build 202612120149 | tee "$tmp/info"
 pub=$(awk '/clé portée/ {print $NF}' "$tmp/info")
