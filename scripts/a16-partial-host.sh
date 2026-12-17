@@ -25,6 +25,13 @@ cd "$base"
 grep -F 'DMSH_CHAIN "' dm/gfx/nvn/dmsh_chain.h | tee "$root/report/chain.txt"
 grep -q ib_bc3_cpu dm/gfx/gl/hle_gl.m
 export LC_ALL=C
+# Locate UI and backend providers even if Metal toolchain setup fails.
+grep -rnE --include='*.swift' --include='*.m' --include='*.c' --include='*.h' --include='*.mm' --include='*.patch' 'dm_pad_(capture|geo_user|share_pressed|user_map|user_opacity)|dm_vk_(wake_)?teardown|dm_cheat_scanner_teardown|dm_prewarm_upload_schedule' dm/ios dm/gfx dm/host "$root/engine-patches-next" | cut -c1-200 | head -100 || true
+if ! xcrun --sdk iphoneos metal --version >/dev/null 2>&1; then
+  xcodebuild -downloadComponent MetalToolchain
+fi
+make -s -C dm/host host_msl MSL_SDK=iphoneos PYTHON="$(command -v python3)"
+test -s dm/host/gen/msl-iphoneos/host_msl_gen.h
 cp "$root/scripts/a16-host/"*.m dm/ios/framework/
 # hle_nvn.c consumes profile fields absent from the memory-only test header.
 # Only used by this test archive. Not an actual game profile.
@@ -145,7 +152,7 @@ for d in ('dm/host','dm/ios','dm/gfx'):
             print(name,p)
 PY
 { printf '%s\n' dm/gfx/gl/hle_gl.m dm/ios/framework/DmGameMarker.m dm/ios/framework/FrontAdapter.m dm/ios/framework/BootMenu.m dm/ios/framework/ShellGlue.m dm/host/hle_audio.c dm/host/hle_fs.c dm/ios/Sources/DmGamepad.m dm/gfx/nvn/nvn_mtl.m
-  printf '%s\n' dm/gfx/nvn/msl_mount.c
+  printf '%s\n' dm/gfx/nvn/msl_mount.c dm/gfx/nvn/host_msl.m
   for asm in dm/host/entry.S dm/gfx/nvn/*.S; do
     if test -f "$asm"; then printf '%s\n' "$asm"; fi
   done
@@ -168,7 +175,7 @@ while read -r src; do
   case "$src" in *.m) extra=(-fobjc-arc);; *.c) extra=(-std=gnu11);; *.S) extra=(-x assembler-with-cpp);; *) echo "Unexpected source: $src" >&2; exit 1;; esac
   if [[ "$src" == dm/host/main.c ]]; then extra+=(-Dmain=dm_main); fi
   echo "Compiling $src"
-  if ! xcrun --sdk iphoneos clang -arch arm64 -miphoneos-version-min=26.0 "${extra[@]}" -fblocks -I"$VPX" -I"$third/dav1d/include" -I"$third/opus/include" -I"$third/stb_vorbis" -Idm/gfx/nvn/include -Idm/third_party/vulkan-headers/include -Idm/gfx/nvn -Idm/ios -Idm/gfx/tex -O2 -Idm -Idm/host -Idm/host/tests/memory_profile -Idm/include -Idm/gfx -Idm/ios/Sources -Idm/ios/framework -c "$src" -o "$out/${src//\//_}.o" 2>"$out/diagnostics"; then
+  if ! xcrun --sdk iphoneos clang -arch arm64 -miphoneos-version-min=26.0 "${extra[@]}" -fblocks -Idm/host/gen/msl-iphoneos -I"$VPX" -I"$third/dav1d/include" -I"$third/opus/include" -I"$third/stb_vorbis" -Idm/gfx/nvn/include -Idm/third_party/vulkan-headers/include -Idm/gfx/nvn -Idm/ios -Idm/gfx/tex -O2 -Idm -Idm/host -Idm/host/tests/memory_profile -Idm/include -Idm/gfx -Idm/ios/Sources -Idm/ios/framework -c "$src" -o "$out/${src//\//_}.o" 2>"$out/diagnostics"; then
     echo "FAILED $src" | tee -a "$root/report/failed.txt"
     cat "$out/diagnostics" >> "$root/report/failed.txt"
     grep -E -C 2 '(fatal )?error:' "$out/diagnostics" || tail -40 "$out/diagnostics"
