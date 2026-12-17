@@ -280,4 +280,9 @@ if ! xcrun --sdk iphoneos clang -arch arm64 -miphoneos-version-min=26.0 -dynamic
   exit 1
 fi
 echo 'NVN/GL-only test, stock controls; no Swift cheat scanner, prewarm upload or Vulkan. Not an installable engine.' | tee -a "$GITHUB_STEP_SUMMARY"
-python3 scripts/inspect-host-022.py "$out/link-check.dylib"
+python3 scripts/inspect-host-022.py "$out/link-check.dylib" > report/host-check.txt || { cat report/host-check.txt; exit 1; }
+cat report/host-check.txt | tee -a "$GITHUB_STEP_SUMMARY"
+if ! grep -Fxq 'Requested exports: 48 / 48' report/host-check.txt; then
+  echo "::error::Incomplete 0.2.2 export contract"
+  exit 1
+fi
