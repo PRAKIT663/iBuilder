@@ -1,5 +1,5 @@
 #!/bin/bash
-# Build from the pinned iBuilder next base; do not ship a partial host.
+# Build from the pinned iBuilder next base; EU-only experimental host.
 set -euo pipefail
 root="$PWD"
 out="$RUNNER_TEMP/a16-partial"
@@ -40,58 +40,25 @@ fi
 make -s -C dm/host host_msl GAME=01006CF00CF60000 MSL_SDK=iphoneos PYTHON="$(command -v python3)"
 test -s dm/host/gen/msl-iphoneos/host_msl_gen.h
 cp "$root/scripts/a16-host/"*.m dm/ios/framework/
-# hle_nvn.c consumes profile fields absent from the memory-only test header.
-# Only used by this test archive. Not an actual game profile.
-cat >> dm/host/tests/memory_profile/game_profile.h <<'HEADER'
-
-#ifndef DM_GAME_TEX_COPY_STAGING_PC
-#define DM_GAME_TEX_COPY_STAGING_PC 0
-#define DM_GAME_TEX_COPY_STAGING_BUILD ""
-#endif
-#ifndef DM_GAME_FPS_MAX
-#define DM_GAME_FPS_MAX 30
-#endif
-#ifndef DM_GAME_UPSCALER_N
-#define DM_GAME_UPSCALER_N 0
-#endif
-#ifndef DM_GAME_UPSCALER_KEYS
-#define DM_GAME_UPSCALER_KEYS ""
-#endif
-#ifndef DM_GAME_LAUNCH_PARAM
-#define DM_GAME_LAUNCH_PARAM ""
-#endif
-#ifndef DM_GAME_MODULES
-#define DM_GAME_MODULES {"main"}
-#endif
-#ifndef DM_GAME_BUILD_MODULES
-#define DM_GAME_BUILD_MODULES {"", "main"}
-#endif
-#ifndef DM_GAME_NMOD
-#define DM_GAME_NMOD 1
-#endif
-#ifndef DM_GAME_ID
-#define DM_GAME_ID "0000000000000000"
-#endif
-#ifndef DM_GAME_UE_FPS_CVAR
-#define DM_GAME_UE_FPS_CVAR "t.MaxFPS"
-#endif
-#ifndef DM_GAME_NAME
-#define DM_GAME_NAME "A16 compile probe"
-#endif
-#ifndef DM_GAME_ROMFS_MARKER
-#define DM_GAME_ROMFS_MARKER ""
-#endif
-#ifdef IB_PROBE_VALIDATE_PROFILE
-static const char *const ib_modules[] = DM_GAME_MODULES;
-static const struct {const char *build, *mods;} ib_rows[] = { DM_GAME_BUILD_MODULES };
-_Static_assert(sizeof(ib_modules)/sizeof(ib_modules[0]) == DM_GAME_NMOD, "module count mismatch");
-_Static_assert(sizeof(DM_GAME_ID)==17, "fixture ID length mismatch");
-static const char *const ib_params[] = {DM_GAME_NAME, DM_GAME_ROMFS_MARKER, DM_GAME_LAUNCH_PARAM, DM_GAME_UE_FPS_CVAR};
-#endif
+# Generate from patch 0600, not a memory fixture. Require the base EU build.
+game=01006CF00CF60000
+test -s "dm/games/$game/gl_capture.tsv"
+grep -Fq 'main=2d9b56ef70a047ddcb13e7194f9964e0' "dm/games/$game/game.tsv"
+mkdir -p "dm/host/gen/$game"
+python3 dm/games/game.py header "$game" "dm/host/gen/$game/game_profile.h"
+cp "dm/host/gen/$game/game_profile.h" "$out/storm4-profile.h"
+grep -F '#define DM_GAME_ID "01006CF00CF60000"' "$out/storm4-profile.h"
+grep -F 'data/sim/stage2.cpk' "$out/storm4-profile.h"
+cat > "$out/profile-check.c" <<'HEADER'
+#include <stdint.h>
+#include <stddef.h>
+#include <stdbool.h>
+#include "storm4-profile.h"
+_Static_assert(DM_GAME_NMOD==3, "EU module count");
+_Static_assert(DM_GAME_PROGRAM_ID==0x01006CF00CF60000ULL, "EU program ID");
+static const char *const mods[]=DM_GAME_MODULES;
 HEADER
-# Validate the memory fixture separately before building the decoder.
-xcrun --sdk iphoneos clang -arch arm64 -miphoneos-version-min=26.0 -std=gnu11 -x c -fsyntax-only -DIB_PROBE_VALIDATE_PROFILE -Idm -Idm/host -Idm/include -include stdint.h -include stddef.h -include stdbool.h dm/host/tests/memory_profile/game_profile.h
-echo "Test profile syntax and module count verified"
+xcrun --sdk iphoneos clang -arch arm64 -miphoneos-version-min=26.0 -std=gnu11 -fsyntax-only "$out/profile-check.c"
 # Compile vendored decoder for device, never link macOS/Homebrew libraries.
 third="$base/dm/third_party"
 if ! test -f "$third/libvpx/vpx/vpx_decoder.h"; then third="$root/nx/dm/third_party"; fi
@@ -203,7 +170,7 @@ while read -r src; do
     extra+=(-Dfront_metal_layer=ib_standalone_front_metal_layer)
   fi
   echo "Compiling $src"
-  flags=(-arch arm64 -miphoneos-version-min=26.0 "${extra[@]}" -fblocks -Idm/host/gen/msl-iphoneos -I"$VPX" -I"$third/dav1d/include" -I"$third/opus/include" -I"$third/stb_vorbis" -Idm/gfx/nvn/include -Idm/third_party/vulkan-headers/include -Idm/gfx/nvn -Idm/ios -Idm/gfx/tex -O2 -Idm -Idm/host -Idm/host/tests/memory_profile -Idm/include -Idm/gfx -Idm/ios/Sources -Idm/ios/framework)
+  flags=(-arch arm64 -miphoneos-version-min=26.0 "${extra[@]}" -fblocks -Idm/host/gen/msl-iphoneos -I"$VPX" -I"$third/dav1d/include" -I"$third/opus/include" -I"$third/stb_vorbis" -Idm/gfx/nvn/include -Idm/third_party/vulkan-headers/include -Idm/gfx/nvn -Idm/ios -Idm/gfx/tex -O2 -Idm -Idm/host -I"dm/host/gen/$game" -Idm/include -Idm/gfx -Idm/ios/Sources -Idm/ios/framework)
   input="$src"
   case "$src" in
     dm/gfx/nvn/nvn_mtl.m|dm/gfx/nvn/hle_nvn.c)
@@ -263,7 +230,7 @@ gate=read('crates/hc-ota/src/host/gate.rs').split('const REQUIRED_COMMON:')[1].s
 required=set(re.findall(r'"(\w+)"',gate))
 assert len(required)==18
 names={s[1:] for s in read('report/partial.exports').splitlines() if s.startswith('_')}
-print('Partial archive, fixture only. Not a host.')
+print('Storm 4 EU intermediate archive, no device validation.')
 print('Required names present:',len(required & names),'/',len(required))
 print('Missing:',sorted(required-names))
 print('Chain marker matches:', '1c374d88f11f' in read('report/chain.txt'))
@@ -271,7 +238,7 @@ PY
 cat report/coverage.txt >> "$GITHUB_STEP_SUMMARY"
 if test -s report/failed.txt || ! grep -q "^Missing: \[\]$" report/coverage.txt || ! grep -q "matches: True" report/coverage.txt; then echo "::error::Incomplete host; packaging blocked"; exit 1; fi
 
-# Never use dynamic_lookup or ship this fixture. Identify outstanding link dependencies.
+# Never use dynamic_lookup or ship the intermediate. Identify outstanding link dependencies.
 if ! xcrun --sdk iphoneos clang -arch arm64 -miphoneos-version-min=26.0 -dynamiclib -Wl,-undefined,error -Wl,-all_load "$out/partial.a" "$out/libvpx.a" "$out/libdav1d.a" -framework Foundation -framework UIKit -framework Metal -framework CoreMotion -framework QuartzCore -framework GameController -framework AVFoundation -framework CoreAudio -framework AudioToolbox -framework CoreHaptics -framework Accelerate -framework ImageIO -framework CoreText -framework UniformTypeIdentifiers -framework CoreGraphics -framework MetalFX -framework CoreBluetooth -framework CoreMedia -framework CoreVideo -framework VideoToolbox -framework Photos -framework UserNotifications -framework WebKit -framework Network -lz -lc++ -o "$out/link-check.dylib" 2> report/link.txt; then
   head -100 report/link.txt
   grep -rnE --include='*.m' --include='*.c' --include='*.swift' --include='*.h' 'dm_vk_(wake_)?teardown|dm_prewarm_upload_schedule|dm_cheat_scanner_teardown' "$base/dm" | grep -v '/tests/' | head -40 || true
@@ -279,7 +246,7 @@ if ! xcrun --sdk iphoneos clang -arch arm64 -miphoneos-version-min=26.0 -dynamic
   echo "::error::Unresolved host dependencies. No pack generated."
   exit 1
 fi
-echo 'NVN/GL-only test, stock controls; no Swift cheat scanner, prewarm upload or Vulkan. Not an installable engine.' | tee -a "$GITHUB_STEP_SUMMARY"
+echo 'NVN/GL-only test, stock controls; no Swift cheat scanner, prewarm upload or Vulkan. Experimental EU target only.' | tee -a "$GITHUB_STEP_SUMMARY"
 python3 scripts/inspect-host-022.py "$out/link-check.dylib" > report/host-check.txt || { cat report/host-check.txt; exit 1; }
 cat report/host-check.txt | tee -a "$GITHUB_STEP_SUMMARY"
 if ! grep -Fxq 'Requested exports: 48 / 48' report/host-check.txt; then
@@ -287,5 +254,5 @@ if ! grep -Fxq 'Requested exports: 48 / 48' report/host-check.txt; then
   exit 1
 fi
 
-# Exercise loader layout and signed pack compatibility without publishing a test host.
+# Exercise loader layout and signed pack compatibility before staging the experimental pack.
 bash scripts/a16-device-roundtrip.sh
