@@ -18,6 +18,13 @@ for attempt in 1 2 3; do
   sleep "$((attempt * 10))"
 done
 for p in "$root"/engine-patches-next/0[456]*.patch "$root"/engine-patches-next/host/0*.patch; do
+  # Probe only: use the upstream controller when the custom load frontend
+  # is absent. Do not install remap/geometry hooks without their providers.
+  case "${p##*/}" in
+    0012-touch-layout-hook.patch|0013-controllers-players-remap.patch)
+      echo "Probe: stock DmGamepad, not applying ${p##*/}" | tee -a "$root/report/controller-mode.txt"
+      continue ;;
+  esac
   echo "Applying $(basename "$p")"
   (cd "$base"; patch -p1 --batch --forward --no-backup-if-mismatch < "$p") > "$out/apply.log" || { tail -30 "$out/apply.log"; exit 1; }
 done
@@ -222,7 +229,8 @@ if test -s report/failed.txt || ! grep -q "^Missing: \[\]$" report/coverage.txt 
 
 # Never use dynamic_lookup or ship this fixture. Identify outstanding link dependencies.
 if ! xcrun --sdk iphoneos clang -arch arm64 -miphoneos-version-min=26.0 -dynamiclib -Wl,-undefined,error -Wl,-all_load "$out/partial.a" "$out/libvpx.a" "$out/libdav1d.a" -framework Foundation -framework UIKit -framework Metal -framework CoreMotion -framework QuartzCore -framework GameController -framework AVFoundation -framework CoreAudio -framework AudioToolbox -framework CoreHaptics -framework Accelerate -framework ImageIO -framework CoreText -framework UniformTypeIdentifiers -framework CoreGraphics -framework MetalFX -framework CoreBluetooth -framework CoreMedia -framework CoreVideo -framework VideoToolbox -framework Photos -framework UserNotifications -framework WebKit -framework Network -lz -lc++ -o "$out/link-check.dylib" 2> report/link.txt; then
-  grep 'referenced from:' report/link.txt || head -35 report/link.txt
+  head -100 report/link.txt
+  grep -rnE --include='*.m' --include='*.c' --include='*.swift' --include='*.h' 'dm_vk_(wake_)?teardown|dm_prewarm_upload_schedule|dm_cheat_scanner_teardown' "$base/dm" | grep -v '/tests/' | head -40 || true
   grep -rnE --include='*.c' --include='*.m' --include='*.mm' --include='*.swift' --include='*.cpp' 'dm_cheat_scanner_teardown|dm_pad_user_map|dm_pad_capture|dm_prewarm_upload_schedule|host_msl_lib|dm_vk_teardown' "$base/dm" | grep -v '/tests/' | head -60 || true
   echo "::error::Unresolved host dependencies. No pack generated."
   exit 1
