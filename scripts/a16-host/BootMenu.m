@@ -3,6 +3,21 @@
 #include <stdlib.h>
 #include <string.h>
 #include <errno.h>
+#include <stdio.h>
+#include <strings.h>
+#include "game_profile.h"
+static int matchesStormProfile(const char *profile) {
+    FILE *f=fopen(profile,"r");
+    if(!f) return 0;
+    char *line=NULL; size_t cap=0; int ok=0;
+    while(getline(&line,&cap,f)>=0){
+        if(strncmp(line,"title_id\t",9)) continue;
+        line[strcspn(line,"\r\n")]=0;
+        ok=!strcasecmp(line+9,"01006CF00CF60000") && !strcasecmp(line+9,DM_GAME_ID);
+        break;
+    }
+    free(line); fclose(f); return ok;
+}
 #include <pthread.h>
 #include <sys/stat.h>
 extern int dm_main(int argc,char **argv);
@@ -16,6 +31,7 @@ int dm_host_probe_boot(const char *patched,const char *modules,const char *profi
     if(!patched || !modules || !profile || !*patched || !*profile) return EINVAL;
     if(stat(patched,&info) || !S_ISDIR(info.st_mode)) return ENOTDIR;
     if(stat(profile,&info) || !S_ISREG(info.st_mode)) return ENOENT;
+    if(!matchesStormProfile(profile)) return EINVAL;
     if(pthread_mutex_trylock(&launchLock)) return EBUSY;
     char *dir=strdup(patched), *buf=strdup(modules);
     const char *prev=getenv("DM_PROFILE");
