@@ -132,6 +132,9 @@ for d in ('dm/host','dm/ios','dm/gfx'):
             print(name,p)
 PY
 { printf '%s\n' dm/gfx/gl/hle_gl.m dm/ios/framework/DmGameMarker.m dm/ios/framework/FrontAdapter.m dm/ios/framework/BootMenu.m dm/ios/framework/ShellGlue.m dm/host/hle_audio.c dm/host/hle_fs.c dm/ios/Sources/DmGamepad.m dm/gfx/nvn/nvn_mtl.m
+  for asm in dm/host/entry.S dm/gfx/nvn/*.S; do
+    if test -f "$asm"; then printf '%s\n' "$asm"; fi
+  done
   awk '$2 ~ /\.(c|m)$/ {print $2}' "$root/report/providers.txt"
 } | sort -u > "$out/src"
 # Preserve the stock pre-iOS-27 motion path when using the iOS 26 SDK.
@@ -143,7 +146,7 @@ assert sum('g_motion.deviceMotionBody =' in l for l in lines)==2
 p.write_text(''.join('#if __IPHONE_OS_VERSION_MAX_ALLOWED >= 270000\n'+l+'#endif\n' if 'g_motion.deviceMotionBody =' in l else l for l in lines))
 PY
 cp "$out/src" "$out/batch"
-for round in 1 2 3; do
+for round in 1 2 3 4 5 6; do
 while read -r src; do
   # NVN and Vulkan provide alternative suspend implementations.
   if [[ "$src" == dm/gfx/vk/hle_vk.m ]]; then continue; fi
@@ -160,7 +163,7 @@ done < "$out/batch"
 xcrun libtool -static -o "$out/partial.a" "$out"/*.o
 xcrun nm -gUj "$out/partial.a" | sort -u > "$root/report/partial.exports"
 xcrun nm -uj "$out/partial.a" | sort -u | comm -23 - "$root/report/partial.exports" > "$root/report/unresolved.txt"
-  if [[ "$round" == 3 ]]; then break; fi
+  if [[ "$round" == 6 ]]; then break; fi
   python3 - "$out" "$root/report/unresolved.txt" <<'PY' > "$out/batch"
 import sys,re,pathlib,collections
 P=pathlib.Path
@@ -197,9 +200,9 @@ cat report/coverage.txt >> "$GITHUB_STEP_SUMMARY"
 if test -s report/failed.txt || ! grep -q "^Missing: \[\]$" report/coverage.txt || ! grep -q "matches: True" report/coverage.txt; then echo "::error::Incomplete host; packaging blocked"; exit 1; fi
 
 # Never use dynamic_lookup or ship this fixture. Identify outstanding link dependencies.
-if ! xcrun --sdk iphoneos clang -arch arm64 -miphoneos-version-min=26.0 -dynamiclib -Wl,-undefined,error -Wl,-all_load "$out/partial.a" "$out/libvpx.a" -framework Foundation -framework UIKit -framework Metal -framework CoreMotion -framework QuartzCore -framework GameController -framework AVFoundation -framework CoreAudio -framework AudioToolbox -framework CoreHaptics -framework Accelerate -framework ImageIO -framework CoreText -framework UniformTypeIdentifiers -framework CoreGraphics -framework MetalFX -lz -lc++ -o "$out/link-check.dylib" 2> report/link.txt; then
+if ! xcrun --sdk iphoneos clang -arch arm64 -miphoneos-version-min=26.0 -dynamiclib -Wl,-undefined,error -Wl,-all_load "$out/partial.a" "$out/libvpx.a" -framework Foundation -framework UIKit -framework Metal -framework CoreMotion -framework QuartzCore -framework GameController -framework AVFoundation -framework CoreAudio -framework AudioToolbox -framework CoreHaptics -framework Accelerate -framework ImageIO -framework CoreText -framework UniformTypeIdentifiers -framework CoreGraphics -framework MetalFX -framework CoreBluetooth -framework CoreMedia -framework CoreVideo -framework VideoToolbox -framework Photos -framework UserNotifications -framework WebKit -framework Network -lz -lc++ -o "$out/link-check.dylib" 2> report/link.txt; then
   grep 'referenced from:' report/link.txt || head -35 report/link.txt
-  grep -rnE --include='*.c' --include='*.m' --include='*.h' 'cap_buf_put\(|dm_main\(' "$base/dm" | head -25 || true
+  grep -rnE --include='*.c' --include='*.m' --include='*.S' --include='*.cpp' 'dm_msl_trailer_map|dm_pad_user_map|mav1_new|nvn_names\[|dm_vk_teardown' "$base/dm" | head -40 || true
   echo "::error::Unresolved host dependencies. No pack generated."
   exit 1
 fi
