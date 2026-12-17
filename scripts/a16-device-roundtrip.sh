@@ -1,10 +1,12 @@
 #!/bin/bash
-# Device link and OTA round-trip regression ONLY. No fixture leaves RUNNER_TEMP.
+# Package only the real EU profile, never a memory-profile probe.
 set -euo pipefail
 set +x
 umask 077
 out="${RUNNER_TEMP:?}/a16-partial"
 test -s "$out/partial.a"
+test -s "$out/storm4-profile.h"
+grep -Fq '#define DM_GAME_ID "01006CF00CF60000"' "$out/storm4-profile.h"
 tmp=$(mktemp -d "$RUNNER_TEMP/ota.XXXXXXXX")
 trap 'rm -rf "$tmp"' EXIT
 say(){ echo "$*"; }
@@ -60,12 +62,15 @@ python3 scripts/inspect-host-022.py "$host" | tee report/segmented.txt
 grep -Fxq 'Requested exports: 48 / 48' report/segmented.txt
 tool="$bin/hc-ota-host"
 "$tool" inspect --host "$host" --platform ios
-pack="$tmp/fixture.ibhost"
+pack="$tmp/Storm4-EU-A16-022.ibhost"
 IB_TEST_SEED="$(openssl rand -hex 32)" "$tool" pack --host "$host" --key-env IB_TEST_SEED \
- --version 1 --title "CI fixture only - not for installation" --engine-base "partial" \
- --engine-series "A16 probe" --engine-label "0601" --out "$pack" \
+ --version 1 --title "Storm 4 EU only - A16 experimental" --engine-base "iBuilder next" \
+ --engine-series "A16 stock controls" --engine-label "0601" --out "$pack" \
  --min-build 202612120149 --max-build 202612120149 | tee "$tmp/info"
 pub=$(awk '/clé portée/ {print $NF}' "$tmp/info")
 [[ "$pub" =~ ^[0-9a-f]{64}$ ]]
 "$tool" verify --pack "$pack" --trusted "$pub" --chain 1c374d88f11f --build 202612120149 --platform ios
-echo "CI fixture only: dual link, TLV, layout, signing and OTA verification passed. Not a release." | tee -a "$GITHUB_STEP_SUMMARY"
+"$tool" fingerprint "$pub" | tee report/publisher.txt >> "$GITHUB_STEP_SUMMARY"
+(cd "$tmp" && shasum -a 256 Storm4-EU-A16-022.ibhost) | tee report/Storm4.sha256 >> "$GITHUB_STEP_SUMMARY"
+echo 'Experimental Storm 4 EU only (01006CF00CF60000). No Vulkan, cheat scanner, upload or custom remapping. No device test.' | tee report/README.txt >> "$GITHUB_STEP_SUMMARY"
+cp "$pack" report/
