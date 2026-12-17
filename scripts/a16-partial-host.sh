@@ -174,8 +174,6 @@ import re
 for filename, hook, count in [
     ("dm/ios/Sources/front_ios.m","dm_cheat_scanner_teardown",4),
     ("dm/ios/Sources/front_ios.m","dm_prewarm_upload_schedule",2),
-    ("dm/gfx/nvn/nvn_mtl.m","dm_vk_teardown",1),
-    ("dm/gfx/nvn/hle_nvn.c","dm_vk_wake_teardown",1),
 ]:
     f=Path(filename)
     src=f.read_text()
@@ -200,7 +198,30 @@ while read -r src; do
   case "$src" in *.m) extra=(-fobjc-arc);; *.c) extra=(-std=gnu11);; *.S) extra=(-x assembler-with-cpp);; *) echo "Unexpected source: $src" >&2; exit 1;; esac
   if [[ "$src" == dm/host/main.c ]]; then extra+=(-Dmain=dm_main); fi
   echo "Compiling $src"
-  if ! xcrun --sdk iphoneos clang -arch arm64 -miphoneos-version-min=26.0 "${extra[@]}" -fblocks -Idm/host/gen/msl-iphoneos -I"$VPX" -I"$third/dav1d/include" -I"$third/opus/include" -I"$third/stb_vorbis" -Idm/gfx/nvn/include -Idm/third_party/vulkan-headers/include -Idm/gfx/nvn -Idm/ios -Idm/gfx/tex -O2 -Idm -Idm/host -Idm/host/tests/memory_profile -Idm/include -Idm/gfx -Idm/ios/Sources -Idm/ios/framework -c "$src" -o "$out/${src//\//_}.o" 2>"$out/diagnostics"; then
+  flags=(-arch arm64 -miphoneos-version-min=26.0 "${extra[@]}" -fblocks -Idm/host/gen/msl-iphoneos -I"$VPX" -I"$third/dav1d/include" -I"$third/opus/include" -I"$third/stb_vorbis" -Idm/gfx/nvn/include -Idm/third_party/vulkan-headers/include -Idm/gfx/nvn -Idm/ios -Idm/gfx/tex -O2 -Idm -Idm/host -Idm/host/tests/memory_profile -Idm/include -Idm/gfx -Idm/ios/Sources -Idm/ios/framework)
+  input="$src"
+  case "$src" in
+    dm/gfx/nvn/nvn_mtl.m|dm/gfx/nvn/hle_nvn.c)
+      # Resolve included fragments and macros before matching the NVN-only probe.
+      if [[ "$src" == *.m ]]; then hook=dm_vk_teardown; ext=mi; else hook=dm_vk_wake_teardown; ext=i; fi
+      input="$out/$hook.$ext"
+      xcrun --sdk iphoneos clang "${flags[@]}" -E "$src" -o "$input"
+      python3 - "$input" "$hook" <<'PY'
+import re,sys,pathlib
+p=pathlib.Path(sys.argv[1])
+hook=sys.argv[2]
+s=p.read_text()
+rx=r'(?m)(^|[;{}])([ \t]*)'+re.escape(hook)+r'\s*\(\s*\)\s*;'
+new,n=re.subn(rx,r'\1\2',s)
+if n!=1:
+    print([l[:250] for l in s.splitlines() if hook in l][:10])
+    raise SystemExit(f"Expected one standalone {hook} call, got {n}")
+p.write_text(new)
+print(f"NVN-only probe: excluded {hook} from expanded translation unit")
+PY
+      ;;
+  esac
+  if ! xcrun --sdk iphoneos clang "${flags[@]}" -c "$input" -o "$out/${src//\//_}.o" 2>"$out/diagnostics"; then
     echo "FAILED $src" | tee -a "$root/report/failed.txt"
     cat "$out/diagnostics" >> "$root/report/failed.txt"
     grep -E -C 2 '(fatal )?error:' "$out/diagnostics" || tail -40 "$out/diagnostics"
