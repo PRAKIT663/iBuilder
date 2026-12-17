@@ -197,6 +197,11 @@ while read -r src; do
   extra=()
   case "$src" in *.m) extra=(-fobjc-arc);; *.c) extra=(-std=gnu11);; *.S) extra=(-x assembler-with-cpp);; *) echo "Unexpected source: $src" >&2; exit 1;; esac
   if [[ "$src" == dm/host/main.c ]]; then extra+=(-Dmain=dm_main); fi
+  # The embedded app supplies the layer via dm_front_set_layer in FrontAdapter.
+  # Namespace only the standalone UIKit frontend's own getter and internal calls.
+  if [[ "$src" == dm/ios/Sources/front_ios.m ]]; then
+    extra+=(-Dfront_metal_layer=ib_standalone_front_metal_layer)
+  fi
   echo "Compiling $src"
   flags=(-arch arm64 -miphoneos-version-min=26.0 "${extra[@]}" -fblocks -Idm/host/gen/msl-iphoneos -I"$VPX" -I"$third/dav1d/include" -I"$third/opus/include" -I"$third/stb_vorbis" -Idm/gfx/nvn/include -Idm/third_party/vulkan-headers/include -Idm/gfx/nvn -Idm/ios -Idm/gfx/tex -O2 -Idm -Idm/host -Idm/host/tests/memory_profile -Idm/include -Idm/gfx -Idm/ios/Sources -Idm/ios/framework)
   input="$src"
