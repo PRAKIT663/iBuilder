@@ -168,6 +168,24 @@ PY
 # Preserve the stock pre-iOS-27 motion path when using the iOS 26 SDK.
 python3 - <<'PY'
 from pathlib import Path
+# This test compiles neither the Swift menu/upload services nor Vulkan.
+# Exclude only their lifecycle statements from the temporary NVN/GL build.
+import re
+for filename, hook, count in [
+    ("dm/ios/Sources/front_ios.m","dm_cheat_scanner_teardown",4),
+    ("dm/ios/Sources/front_ios.m","dm_prewarm_upload_schedule",2),
+    ("dm/gfx/nvn/nvn_mtl.m","dm_vk_teardown",1),
+    ("dm/gfx/nvn/hle_nvn.c","dm_vk_wake_teardown",1),
+]:
+    f=Path(filename)
+    src=f.read_text()
+    pattern=r'(?m)(^|[;{}])([ \t]*)(?:if\s*\(!self\.view\.window\)\s*)?'+hook+r'\s*\(\s*\)\s*;'
+    changed,n=re.subn(pattern,r'\1\2',src)
+    if n!=count:
+        print([line for line in src.splitlines() if hook in line])
+        raise SystemExit(f"Unexpected {hook} sites: {n} vs {count}")
+    f.write_text(changed)
+    print(f"Probe excludes {hook}: {n} calls; no provider compiled")
 p=Path("dm/ios/Sources/DmGamepad.m")
 lines=p.read_text().splitlines(True)
 assert sum('g_motion.deviceMotionBody =' in l for l in lines)==2
@@ -235,4 +253,5 @@ if ! xcrun --sdk iphoneos clang -arch arm64 -miphoneos-version-min=26.0 -dynamic
   echo "::error::Unresolved host dependencies. No pack generated."
   exit 1
 fi
+echo 'NVN/GL-only test, stock controls; no Swift cheat scanner, prewarm upload or Vulkan. Not an installable engine.' | tee -a "$GITHUB_STEP_SUMMARY"
 python3 scripts/inspect-host-022.py "$out/link-check.dylib"
