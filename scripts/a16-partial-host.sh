@@ -91,6 +91,19 @@ find "$VPX" -type f -name '*.c' -print0 | xargs -0 -P 3 -n 1 bash -ec '
 xcrun libtool -static -o "$out/libvpx.a" "$VPXOBJ"/*.o
 xcrun lipo "$out/libvpx.a" -verify_arch arm64
 xcrun lipo -info "$out/libvpx.a"
+# Same decoder source selection as dm/host/Makefile, targeting iPhoneOS.
+export DAV="$third/dav1d" DAVOBJ="$out/dav1d"
+mkdir -p "$DAVOBJ"
+for f in "$DAV"/src/*.c "$DAV"/src/arm/cpu.c "$DAV"/config/tmpl/*.c "$DAV"/src/arm/64/*.S; do
+  case "$f" in *_tmpl.c|*_tmpl.S|*/util.S) continue;; esac
+  test -f "$f" || { echo "Missing dav1d source: $f" >&2; exit 1; }
+  printf '%s\0' "$f"
+done | xargs -0 -P 3 -n 1 bash -ec '
+  rel=${1#"$DAV"/}
+  xcrun --sdk iphoneos clang -arch arm64 -miphoneos-version-min=26.0 -O2 -fvisibility=hidden -fomit-frame-pointer -fno-align-functions -I"$DAV" -I"$DAV/include" -I"$DAV/config" -c "$1" -o "$DAVOBJ/${rel//\//_}.o"
+' _
+xcrun libtool -static -o "$out/libdav1d.a" "$DAVOBJ"/*.o
+xcrun lipo "$out/libdav1d.a" -verify_arch arm64
 python3 - <<'PY'
 from pathlib import Path
 p=Path('dm/gfx/nvn/nvn_mtl.m')
@@ -132,6 +145,7 @@ for d in ('dm/host','dm/ios','dm/gfx'):
             print(name,p)
 PY
 { printf '%s\n' dm/gfx/gl/hle_gl.m dm/ios/framework/DmGameMarker.m dm/ios/framework/FrontAdapter.m dm/ios/framework/BootMenu.m dm/ios/framework/ShellGlue.m dm/host/hle_audio.c dm/host/hle_fs.c dm/ios/Sources/DmGamepad.m dm/gfx/nvn/nvn_mtl.m
+  printf '%s\n' dm/gfx/nvn/msl_mount.c
   for asm in dm/host/entry.S dm/gfx/nvn/*.S; do
     if test -f "$asm"; then printf '%s\n' "$asm"; fi
   done
@@ -200,9 +214,9 @@ cat report/coverage.txt >> "$GITHUB_STEP_SUMMARY"
 if test -s report/failed.txt || ! grep -q "^Missing: \[\]$" report/coverage.txt || ! grep -q "matches: True" report/coverage.txt; then echo "::error::Incomplete host; packaging blocked"; exit 1; fi
 
 # Never use dynamic_lookup or ship this fixture. Identify outstanding link dependencies.
-if ! xcrun --sdk iphoneos clang -arch arm64 -miphoneos-version-min=26.0 -dynamiclib -Wl,-undefined,error -Wl,-all_load "$out/partial.a" "$out/libvpx.a" -framework Foundation -framework UIKit -framework Metal -framework CoreMotion -framework QuartzCore -framework GameController -framework AVFoundation -framework CoreAudio -framework AudioToolbox -framework CoreHaptics -framework Accelerate -framework ImageIO -framework CoreText -framework UniformTypeIdentifiers -framework CoreGraphics -framework MetalFX -framework CoreBluetooth -framework CoreMedia -framework CoreVideo -framework VideoToolbox -framework Photos -framework UserNotifications -framework WebKit -framework Network -lz -lc++ -o "$out/link-check.dylib" 2> report/link.txt; then
+if ! xcrun --sdk iphoneos clang -arch arm64 -miphoneos-version-min=26.0 -dynamiclib -Wl,-undefined,error -Wl,-all_load "$out/partial.a" "$out/libvpx.a" "$out/libdav1d.a" -framework Foundation -framework UIKit -framework Metal -framework CoreMotion -framework QuartzCore -framework GameController -framework AVFoundation -framework CoreAudio -framework AudioToolbox -framework CoreHaptics -framework Accelerate -framework ImageIO -framework CoreText -framework UniformTypeIdentifiers -framework CoreGraphics -framework MetalFX -framework CoreBluetooth -framework CoreMedia -framework CoreVideo -framework VideoToolbox -framework Photos -framework UserNotifications -framework WebKit -framework Network -lz -lc++ -o "$out/link-check.dylib" 2> report/link.txt; then
   grep 'referenced from:' report/link.txt || head -35 report/link.txt
-  grep -rnE --include='*.c' --include='*.m' --include='*.S' --include='*.cpp' 'dm_msl_trailer_map|dm_pad_user_map|mav1_new|nvn_names\[|dm_vk_teardown' "$base/dm" | head -40 || true
+  grep -rnE --include='*.c' --include='*.m' --include='*.mm' --include='*.swift' --include='*.cpp' 'dm_cheat_scanner_teardown|dm_pad_user_map|dm_pad_capture|dm_prewarm_upload_schedule|host_msl_lib|dm_vk_teardown' "$base/dm" | grep -v '/tests/' | head -60 || true
   echo "::error::Unresolved host dependencies. No pack generated."
   exit 1
 fi
