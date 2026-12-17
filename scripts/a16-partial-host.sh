@@ -30,7 +30,7 @@ grep -rnE --include='*.swift' --include='*.m' --include='*.c' --include='*.h' --
 if ! xcrun --sdk iphoneos metal --version >/dev/null 2>&1; then
   xcodebuild -downloadComponent MetalToolchain
 fi
-make -s -C dm/host host_msl MSL_SDK=iphoneos PYTHON="$(command -v python3)"
+make -s -C dm/host host_msl GAME=01006CF00CF60000 MSL_SDK=iphoneos PYTHON="$(command -v python3)"
 test -s dm/host/gen/msl-iphoneos/host_msl_gen.h
 cp "$root/scripts/a16-host/"*.m dm/ios/framework/
 # hle_nvn.c consumes profile fields absent from the memory-only test header.
