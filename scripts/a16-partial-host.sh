@@ -151,7 +151,7 @@ while read -r src; do
   # NVN and Vulkan provide alternative suspend implementations.
   if [[ "$src" == dm/gfx/vk/hle_vk.m ]]; then continue; fi
   extra=()
-  case "$src" in *.m) extra=(-fobjc-arc);; *.c) extra=(-std=gnu11);; esac
+  case "$src" in *.m) extra=(-fobjc-arc);; *.c) extra=(-std=gnu11);; *.S) extra=(-x assembler-with-cpp);; *) echo "Unexpected source: $src" >&2; exit 1;; esac
   if [[ "$src" == dm/host/main.c ]]; then extra+=(-Dmain=dm_main); fi
   echo "Compiling $src"
   if ! xcrun --sdk iphoneos clang -arch arm64 -miphoneos-version-min=26.0 "${extra[@]}" -fblocks -I"$VPX" -I"$third/dav1d/include" -I"$third/opus/include" -I"$third/stb_vorbis" -Idm/gfx/nvn/include -Idm/third_party/vulkan-headers/include -Idm/gfx/nvn -Idm/ios -Idm/gfx/tex -O2 -Idm -Idm/host -Idm/host/tests/memory_profile -Idm/include -Idm/gfx -Idm/ios/Sources -Idm/ios/framework -c "$src" -o "$out/${src//\//_}.o" 2>"$out/diagnostics"; then
