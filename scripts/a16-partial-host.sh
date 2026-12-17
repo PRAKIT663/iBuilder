@@ -61,12 +61,18 @@ cat >> dm/host/tests/memory_profile/game_profile.h <<'HEADER'
 #ifndef DM_GAME_UE_FPS_CVAR
 #define DM_GAME_UE_FPS_CVAR "t.MaxFPS"
 #endif
+#ifndef DM_GAME_NAME
+#define DM_GAME_NAME "A16 compile probe"
+#endif
+#ifndef DM_GAME_ROMFS_MARKER
+#define DM_GAME_ROMFS_MARKER ""
+#endif
 #ifdef IB_PROBE_VALIDATE_PROFILE
 static const char *const ib_modules[] = DM_GAME_MODULES;
 static const struct {const char *build, *mods;} ib_rows[] = { DM_GAME_BUILD_MODULES };
 _Static_assert(sizeof(ib_modules)/sizeof(ib_modules[0]) == DM_GAME_NMOD, "module count mismatch");
 _Static_assert(sizeof(DM_GAME_ID)==17, "fixture ID length mismatch");
-static const char *const ib_params[] = {DM_GAME_LAUNCH_PARAM, DM_GAME_UE_FPS_CVAR};
+static const char *const ib_params[] = {DM_GAME_NAME, DM_GAME_ROMFS_MARKER, DM_GAME_LAUNCH_PARAM, DM_GAME_UE_FPS_CVAR};
 #endif
 HEADER
 # Validate the memory fixture separately before building the decoder.
