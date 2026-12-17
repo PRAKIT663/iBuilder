@@ -13,7 +13,7 @@ permissions:
 jobs:
   compile:
     runs-on: macos-26-intel
-    timeout-minutes: 15
+    timeout-minutes: 35
     steps:
       - name: Select Xcode 26 and verify iPhoneOS SDK
         shell: bash
@@ -38,7 +38,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: seedds/nxnative
-          ref: 12809b7d0fa15027d4243ce8fa81b5f035e37096
+          ref: c0c465fae981cc9b35f61e4042525d8ab8767568
           path: nx
           persist-credentials: false
           sparse-checkout: |
@@ -68,11 +68,42 @@ jobs:
           pip install --only-binary=:all: Pillow
           git -C nx restore dm/gfx/gl/hle_gl.m
           python scripts/check-bc3.py nx
-      - name: Build integrated partial host archive and inspect ABI
-        run: bash scripts/a16-partial-host.sh
+      - name: Checkout iBuilder v0.2.4 engine sources and OTA tools
+        uses: actions/checkout@v4
+        with:
+          repository: Absenti/iBuilder
+          ref: 435b744c5bbdba8dd8dd2ef5d8f0a65beca01156
+          path: base024
+          persist-credentials: false
+      - name: Build Storm 4 EU A16 for 0.2.4 and verify signed package
+        shell: bash
+        run: |
+          set -euo pipefail
+          grep -Fxq 802d58183c87 base024/scripts/rust-shader-chain.txt
+          grep -Fq c0c465fae981cc9b35f61e4042525d8ab8767568 base024/scripts/make-next-base.sh
+          cp -R scripts/a16-host base024/scripts/
+          cp engine-patches-next/0601-gl-bc3-a16.patch base024/engine-patches-next/0699-gl-bc3-a16.patch
+          ln -s "$PWD/nx" base024/nx
+          mkdir -p base024/report
+          # Port the branch's checks and pack metadata only. No edits to the
+          # engine chain, the generated headers or the upstream OTA verifier.
+          for file in scripts/a16-partial-host.sh scripts/a16-device-roundtrip.sh scripts/inspect-host-022.py; do
+            sed -e 's/1c374d88f11f/802d58183c87/g' -e 's/202612120149/202612161833/g' \
+                -e 's/Storm4-EU-A16-022/Storm4-EU-A16-024/g' -e 's/0\.2\.2/0.2.4/g' \
+                -e 's/iBuilder next/iBuilder 0.2.4/g' -e 's/--engine-label "0601"/--engine-label "A16-024"/g' \
+                "$file" > "base024/$file"
+            if [[ "$file" == *.sh ]]; then bash -n "base024/$file"; fi
+          done
+          cd base024
+          trap 'rm -f report/*.ibhost' ERR
+          bash scripts/a16-partial-host.sh
+          test -s report/Storm4-EU-A16-024.ibhost
+          (cd report && shasum -a 256 -c Storm4.sha256)
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: a16-compile-report
-          path: report/
+          name: Storm4-EU-A16-024
+          path: |
+            report/
+            base024/report/
           retention-days: 5
